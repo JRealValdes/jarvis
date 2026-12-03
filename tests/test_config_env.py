@@ -82,7 +82,7 @@ def test_config_defaults_when_unset():
     )
     assert config.DB_DEBUG_MODE is False
     assert config.JWT_ALGORITHM == "HS256"
-    assert config.JWT_EXP_DELTA_SECONDS == 3600
+    assert config.JWT_EXP_DELTA_SECONDS == 0
     assert config.USE_MCP is False
     assert config.SHOW_TOOL_TRACES is False
     assert config.RANKED_IMAGE_RETRIEVAL is False

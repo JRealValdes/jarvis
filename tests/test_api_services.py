@@ -1,8 +1,16 @@
 """API service tests (no LLM or database)."""
 
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+import jwt
+import pytest
+from fastapi import HTTPException
+
+from jarvis.api.services.admin_service import AdminService
 from jarvis.api.services.auth_service import AuthService
 from jarvis.api.services.chat_service import ChatService
-from jarvis.api.services.admin_service import AdminService
+from jarvis.core.config import JWT_ALGORITHM
 
 
 def test_auth_service_validate_response_shape():
@@ -10,6 +18,61 @@ def test_auth_service_validate_response_shape():
     body = AuthService().build_validate_token_response(user)
     assert body["status"] == "ok"
     assert body["user"] == user
+
+
+def test_auth_service_refresh_renews_expired_token() -> None:
+    secret = __import__("os").environ["JWT_SECRET_KEY"]
+    expired = jwt.encode(
+        {
+            "sub": "alice",
+            "exp": datetime.now(timezone.utc) - timedelta(days=1),
+        },
+        secret,
+        algorithm=JWT_ALGORITHM,
+    )
+    user_row = {
+        "access_name": "alice",
+        "real_name": "Alice",
+        "jarvis_name": "Sir",
+        "is_female": 0,
+        "admin": 0,
+    }
+    with patch(
+        "jarvis.api.services.auth_service.get_user_by_field",
+        return_value=user_row,
+    ):
+        out = AuthService().refresh(expired)
+
+    assert out.token_type == "bearer"
+    assert out.access_token
+    claims = jwt.decode(
+        out.access_token,
+        secret,
+        algorithms=[JWT_ALGORITHM],
+        options={"verify_exp": False},
+    )
+    assert claims["sub"] == "alice"
+    assert claims["real_name"] == "Alice"
+
+
+def test_auth_service_refresh_rejects_unknown_user() -> None:
+    secret = __import__("os").environ["JWT_SECRET_KEY"]
+    token = jwt.encode({"sub": "gone"}, secret, algorithm=JWT_ALGORITHM)
+    with patch(
+        "jarvis.api.services.auth_service.get_user_by_field",
+        return_value=None,
+    ):
+        with pytest.raises(HTTPException) as exc_info:
+            AuthService().refresh(token)
+    assert exc_info.value.status_code == 401
+    assert exc_info.value.detail == "Invalid token"
+
+
+def test_auth_service_refresh_rejects_garbage_token() -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        AuthService().refresh("not-a-jwt")
+    assert exc_info.value.status_code == 401
+    assert exc_info.value.detail == "Invalid token"
 
 
 def test_chat_service_resolve_thread_id_default():

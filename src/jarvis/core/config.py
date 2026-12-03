@@ -228,8 +228,10 @@ DB_DEBUG_MODE: bool = _env_flag("JARVIS_DB_DEBUG_MODE", default=False)
 JWT_ALGORITHM: str = _env_str("JWT_ALGORITHM", "HS256")
 """Signing algorithm for JWT tokens."""
 
-JWT_EXP_DELTA_SECONDS: int = _env_int("JWT_EXP_DELTA_SECONDS", 3600)
-"""JWT lifetime in seconds (one hour by default)."""
+JWT_EXP_DELTA_SECONDS: int = _env_int("JWT_EXP_DELTA_SECONDS", 0)
+"""JWT lifetime in seconds. ``0`` (default) omits ``exp`` so the token stays
+valid until the client clears it (explicit logout). Positive values set a
+finite lifetime; clients can renew via ``POST /token/refresh``."""
 
 USE_MCP: bool = _env_flag("JARVIS_USE_MCP", default=False)
 """If True, OpenAI agents also receive tools from the process-wide MCP session."""
