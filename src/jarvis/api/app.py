@@ -22,7 +22,10 @@ from jarvis.core.logging_config import configure_logging
 configure_logging()
 from jarvis.api.routers import admin, auth, chat, devices, images, jobs, tasks
 from jarvis.infrastructure.persistence.devices.repository import init_devices_db
-from jarvis.infrastructure.persistence.jobs.repository import init_jobs_db
+from jarvis.infrastructure.persistence.jobs.repository import (
+    fail_orphan_running_jobs,
+    init_jobs_db,
+)
 from jarvis.infrastructure.persistence.tasks.repository import init_tasks_db
 from jarvis.infrastructure.tasks.scheduler import (
     start_task_scheduler,
@@ -44,6 +47,12 @@ async def _lifespan(_application: FastAPI) -> AsyncIterator[None]:
     init_tasks_db()
     init_devices_db()
     init_jobs_db()
+    orphaned = fail_orphan_running_jobs()
+    if orphaned:
+        logger.warning(
+            "Marked %s orphaned running chat job(s) as failed after restart",
+            orphaned,
+        )
     if USE_MCP:
         await get_mcp_tool_session().connect()
     start_task_scheduler()

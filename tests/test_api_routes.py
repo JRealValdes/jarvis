@@ -27,6 +27,7 @@ def test_app_has_documented_routes():
         "/token/refresh",
         "/ask",
         "/ask-async",
+        "/jobs",
         "/jobs/{job_id}",
         "/tasks",
         "/tasks/{task_id}",
