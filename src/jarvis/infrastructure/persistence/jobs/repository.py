@@ -8,6 +8,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from jarvis.core.config import DEFAULT_MODEL
 from jarvis.core.paths import JOBS_DB_PATH
 
 DB_PATH = str(JOBS_DB_PATH)
@@ -27,6 +28,7 @@ class ChatJobRecord:
     created_at: str
     updated_at: str
     finished_at: str | None
+    model_name: str
 
 
 def _utc_now_iso() -> str:
@@ -54,10 +56,12 @@ def init_jobs_db() -> None:
                 error TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
-                finished_at TEXT
+                finished_at TEXT,
+                model_name TEXT
             )
             """
         )
+        _ensure_model_name_column(conn)
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_chat_jobs_owner "
             "ON chat_jobs(owner_real_name, created_at DESC)"
@@ -69,8 +73,18 @@ def init_jobs_db() -> None:
         conn.commit()
 
 
+def _ensure_model_name_column(conn: sqlite3.Connection) -> None:
+    """Add ``model_name`` to existing DBs created before this column existed."""
+    columns = {
+        row[1] for row in conn.execute("PRAGMA table_info(chat_jobs)").fetchall()
+    }
+    if "model_name" not in columns:
+        conn.execute("ALTER TABLE chat_jobs ADD COLUMN model_name TEXT")
+
+
 def _row_to_job(row: sqlite3.Row) -> ChatJobRecord:
     """Map a SQLite row to ChatJobRecord."""
+    model_name = row["model_name"] if "model_name" in row.keys() else None
     return ChatJobRecord(
         id=row["id"],
         owner_real_name=row["owner_real_name"],
@@ -81,16 +95,23 @@ def _row_to_job(row: sqlite3.Row) -> ChatJobRecord:
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         finished_at=row["finished_at"],
+        model_name=model_name or DEFAULT_MODEL.name,
     )
 
 
-def create_job(*, owner_real_name: str, thread_id: str) -> ChatJobRecord:
+def create_job(
+    *,
+    owner_real_name: str,
+    thread_id: str,
+    model_name: str | None = None,
+) -> ChatJobRecord:
     """
     Insert a running job row.
 
     Args:
         owner_real_name: Job owner.
         thread_id: Conversation thread for the turn.
+        model_name: ModelEnum member used for the ask / checkpoint.
 
     Returns:
         Created job.
@@ -98,16 +119,17 @@ def create_job(*, owner_real_name: str, thread_id: str) -> ChatJobRecord:
     init_jobs_db()
     job_id = str(uuid.uuid4())
     now = _utc_now_iso()
+    resolved_model = (model_name or DEFAULT_MODEL.name).strip() or DEFAULT_MODEL.name
     with sqlite3.connect(DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute(
             """
             INSERT INTO chat_jobs (
                 id, owner_real_name, thread_id, status, response_json,
-                error, created_at, updated_at, finished_at
-            ) VALUES (?, ?, ?, 'running', NULL, NULL, ?, ?, NULL)
+                error, created_at, updated_at, finished_at, model_name
+            ) VALUES (?, ?, ?, 'running', NULL, NULL, ?, ?, NULL, ?)
             """,
-            (job_id, owner_real_name, thread_id, now, now),
+            (job_id, owner_real_name, thread_id, now, now, resolved_model),
         )
         conn.commit()
         row = conn.execute(

@@ -10,6 +10,7 @@ from jarvis.agents.session import (
 )
 from jarvis.api.errors import ForbiddenError
 from jarvis.api.schemas.chat import AskInput, ThreadIdPayload
+from jarvis.core.config import DEFAULT_MODEL
 from jarvis.core.enums import ModelEnum
 from jarvis.domain.tasks.thread_ids import (
     is_task_chat_thread,
@@ -23,6 +24,28 @@ from jarvis.infrastructure.persistence.tasks.repository import get_task_for_owne
 
 class ChatService:
     """Orchestrates Jarvis conversations via the API."""
+
+    def _resolve_model(self, model_name: str | None) -> ModelEnum:
+        """
+        Map a ``model_name`` string to ``ModelEnum``.
+
+        Args:
+            model_name: Enum member name, or None for the configured default.
+
+        Returns:
+            Resolved model.
+
+        Raises:
+            HTTPException: 400 when the name is not a known ``ModelEnum`` member.
+        """
+        name = (model_name or DEFAULT_MODEL.name).strip() or DEFAULT_MODEL.name
+        try:
+            return ModelEnum[name]
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unknown model_name: {name}",
+            ) from exc
 
     async def ask(self, input_data: AskInput, user: dict, *, origin: str = "") -> dict:
         """
@@ -43,7 +66,7 @@ class ChatService:
         message = input_data.message or ""
         if not message.strip() and not input_data.images:
             raise HTTPException(status_code=400, detail="Message cannot be empty.")
-        model_enum = ModelEnum[input_data.model_name]
+        model_enum = self._resolve_model(input_data.model_name)
         thread_id = self._resolve_thread_id(
             input_data.thread_id, user, action="ask"
         )
@@ -74,51 +97,77 @@ class ChatService:
         Reset session cache for the given thread or the current user.
 
         Args:
-            payload: Optional body with thread_id.
+            payload: Optional thread_id and model_name.
             user: Decoded JWT claims.
 
         Returns:
-            Dict ``{status, message}``.
+            Dict ``{status, message, model_name}``.
 
         Raises:
             ForbiddenError: If a non-admin resets another thread.
+            HTTPException: 400 on unknown model_name.
         """
         thread_id = payload.thread_id if payload else None
+        model_name = payload.model_name if payload else None
         thread_id = self._resolve_thread_id(thread_id, user, action="reset")
-        reset_session(thread_id)
-        return {"status": "ok", "message": "Memory reset"}
+        model = self._resolve_model(model_name)
+        reset_session(thread_id, model)
+        return {
+            "status": "ok",
+            "message": "Memory reset",
+            "model_name": model.name,
+        }
 
-    def individual_cache_exists(self, real_name: str) -> bool:
+    def individual_cache_status(
+        self, real_name: str, *, model_name: str | None = None
+    ) -> dict[str, object]:
         """
-        Report whether a session is cached for a real_name.
+        Report whether a session is cached for a real_name and model.
 
         Args:
             real_name: User identifier.
+            model_name: ModelEnum member name; defaults to configured default.
 
         Returns:
-            True if a session cache entry exists.
+            Dict ``{exists: bool, model_name: str}``.
+
+        Raises:
+            HTTPException: 400 on unknown model_name.
         """
-        return check_individual_session_cache_exists(real_name)
+        model = self._resolve_model(model_name)
+        return {
+            "exists": check_individual_session_cache_exists(real_name, model),
+            "model_name": model.name,
+        }
 
     def get_history(
-        self, thread_id: str | None, user: dict, *, origin: str = ""
+        self,
+        thread_id: str | None,
+        user: dict,
+        *,
+        origin: str = "",
+        model_name: str | None = None,
     ) -> dict:
         """
-        Return parsed message history for a thread.
+        Return parsed message history for a thread and model checkpoint.
 
         Args:
             thread_id: Explicit thread or None to use JWT real_name.
             user: Decoded JWT claims.
             origin: Scheme, host, and port the client used for this request.
+            model_name: ModelEnum member whose checkpoint to read.
 
         Returns:
-            Dict ``{thread_id, messages}``. Stored image paths use ``origin``.
+            Dict ``{thread_id, model_name, messages}``. Stored image paths use
+            ``origin``.
 
         Raises:
             ForbiddenError: If a non-admin queries another thread.
+            HTTPException: 400 on unknown model_name.
         """
         thread_id = self._resolve_thread_id(thread_id, user, action="read")
-        history = get_message_history(thread_id)
+        model = self._resolve_model(model_name)
+        history = get_message_history(thread_id, model)
         messages = []
         for item in history:
             if isinstance(item, dict) and isinstance(item.get("content"), str):
@@ -129,7 +178,11 @@ class ChatService:
                 messages.append(copied)
             else:
                 messages.append(item)
-        return {"thread_id": thread_id, "messages": messages}
+        return {
+            "thread_id": thread_id,
+            "model_name": model.name,
+            "messages": messages,
+        }
 
     def _owns_task_thread(self, thread_id: str, user: dict) -> bool:
         """

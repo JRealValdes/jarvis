@@ -81,40 +81,52 @@ async def reset_session_individual(
 
 
 @router.get("/individual-cache-status")
-async def individual_cache_status(user: dict = Depends(verify_jwt_token)) -> JSONResponse:
+async def individual_cache_status(
+    user: dict = Depends(verify_jwt_token),
+    model_name: str | None = None,
+) -> JSONResponse:
     """
-    Report whether a cached session exists for the JWT real_name.
+    Report whether a cached session exists for the JWT real_name and model.
 
     Args:
         user: JWT payload.
+        model_name: ModelEnum member; defaults to configured default.
 
     Returns:
-        JSON ``{exists: bool}``.
+        JSON ``{exists: bool, model_name: str}``.
     """
-    exists = chat_service.individual_cache_exists(user["real_name"])
-    return JSONResponse(content={"exists": exists})
+    return JSONResponse(
+        content=chat_service.individual_cache_status(
+            user["real_name"], model_name=model_name
+        )
+    )
 
 
 @router.get("/message-history")
 async def message_history(
     request: Request,
     thread_id: str | None = None,
+    model_name: str | None = None,
     user: dict = Depends(verify_jwt_token),
 ) -> dict:
     """
-    Parsed message history for a thread.
+    Parsed message history for a thread and model checkpoint.
 
     Args:
         request: Incoming request, used to build stored-image URLs.
         thread_id: Thread to query; defaults to JWT real_name.
+        model_name: ModelEnum member whose checkpoint to read.
         user: JWT payload.
 
     Returns:
-        Dict ``{thread_id, messages}``.
+        Dict ``{thread_id, model_name, messages}``.
 
     Raises:
         HTTPException: 403 if a non-admin queries another thread.
     """
     return chat_service.get_history(
-        thread_id, user, origin=str(request.base_url)
+        thread_id,
+        user,
+        origin=str(request.base_url),
+        model_name=model_name,
     )

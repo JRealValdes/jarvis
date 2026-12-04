@@ -17,12 +17,18 @@ def jobs_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_create_and_complete_job(jobs_db: Path) -> None:
-    job = jobs_repo.create_job(owner_real_name="Alice", thread_id="Alice")
+    job = jobs_repo.create_job(
+        owner_real_name="Alice",
+        thread_id="Alice",
+        model_name="GPT_4O_MINI",
+    )
     assert job.status == "running"
+    assert job.model_name == "GPT_4O_MINI"
     done = jobs_repo.update_job(job.id, status="done", response=["Hello"])
     assert done is not None
     assert done.status == "done"
     assert done.finished_at
+    assert done.model_name == "GPT_4O_MINI"
     owned = jobs_repo.get_job_for_owner(job.id, "Alice")
     assert owned is not None
     assert jobs_repo.get_job_for_owner(job.id, "Bob") is None

@@ -81,6 +81,47 @@ def test_chat_service_resolve_thread_id_default():
     assert tid == "Alice"
 
 
+def test_chat_service_resolve_model_default_and_unknown() -> None:
+    from jarvis.core.config import DEFAULT_MODEL
+
+    svc = ChatService()
+    assert svc._resolve_model(None) is DEFAULT_MODEL
+    assert svc._resolve_model(DEFAULT_MODEL.name) is DEFAULT_MODEL
+    with pytest.raises(HTTPException) as exc_info:
+        svc._resolve_model("NOT_A_MODEL")
+    assert exc_info.value.status_code == 400
+
+
+def test_chat_service_get_history_passes_model() -> None:
+    user = {"real_name": "Alice", "admin": False}
+    with patch(
+        "jarvis.api.services.chat_service.get_message_history",
+        return_value=[{"role": "user", "content": "hi"}],
+    ) as history_fn:
+        out = ChatService().get_history(
+            None, user, model_name="GPT_4O_MINI"
+        )
+    from jarvis.core.enums import ModelEnum
+
+    history_fn.assert_called_once_with("Alice", ModelEnum.GPT_4O_MINI)
+    assert out["thread_id"] == "Alice"
+    assert out["model_name"] == "GPT_4O_MINI"
+    assert out["messages"] == [{"role": "user", "content": "hi"}]
+
+
+def test_chat_service_reset_passes_model() -> None:
+    user = {"real_name": "Alice", "admin": False}
+    from jarvis.api.schemas.chat import ThreadIdPayload
+    from jarvis.core.enums import ModelEnum
+
+    with patch("jarvis.api.services.chat_service.reset_session") as reset_fn:
+        out = ChatService().reset_session_for_user(
+            ThreadIdPayload(model_name="GPT_4O_MINI"), user
+        )
+    reset_fn.assert_called_once_with("Alice", ModelEnum.GPT_4O_MINI)
+    assert out["model_name"] == "GPT_4O_MINI"
+
+
 def test_admin_service_instances_exported():
     from jarvis.api.services import (
         admin_service,

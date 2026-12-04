@@ -34,6 +34,7 @@ def test_list_jobs_scopes_to_owner_and_thread(jobs_db: Path) -> None:
     assert out[0].job_id == job.id
     assert out[0].status == "running"
     assert out[0].thread_id == "Alice"
+    assert out[0].model_name
 
 
 def test_list_jobs_rejects_bad_status(jobs_db: Path) -> None:

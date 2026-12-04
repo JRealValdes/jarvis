@@ -38,6 +38,7 @@ def _job_out(job: ChatJobRecord) -> JobStatusOut:
         job_id=job.id,
         status=job.status,
         thread_id=job.thread_id,
+        model_name=job.model_name,
         response=response,
         error=job.error,
         created_at=job.created_at,
@@ -76,11 +77,16 @@ class JobsService:
         )
         if not (body.message or "").strip() and not body.images:
             raise HTTPException(status_code=400, detail="Message cannot be empty.")
-        job = create_job(owner_real_name=user["real_name"], thread_id=thread_id)
+        model = chat_service._resolve_model(body.model_name)  # noqa: SLF001
+        job = create_job(
+            owner_real_name=user["real_name"],
+            thread_id=thread_id,
+            model_name=model.name,
+        )
         ask_input = AskInput(
             message=body.message,
             images=body.images,
-            model_name=body.model_name,
+            model_name=model.name,
             thread_id=thread_id,
         )
         asyncio.create_task(
@@ -88,7 +94,10 @@ class JobsService:
             name=f"jarvis-chat-job-{job.id}",
         )
         return JobAcceptedOut(
-            job_id=job.id, status="running", thread_id=thread_id
+            job_id=job.id,
+            status="running",
+            thread_id=thread_id,
+            model_name=model.name,
         )
 
     def get_status(self, job_id: str, user: dict[str, Any]) -> JobStatusOut:
@@ -169,6 +178,7 @@ class JobsService:
                 title="Jarvis",
                 body="Your reply is ready.",
                 thread_id=ask_input.thread_id,
+                model_name=ask_input.model_name,
             )
         except Exception as exc:
             logger.exception("Async chat job %s failed", job_id)

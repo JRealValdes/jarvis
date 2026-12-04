@@ -5,6 +5,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 from jarvis.api.schemas.chat import ImageAttachment
+from jarvis.core.config import DEFAULT_MODEL
 
 
 class AsyncAskInput(BaseModel):
@@ -12,7 +13,7 @@ class AsyncAskInput(BaseModel):
 
     message: str = ""
     images: list[ImageAttachment] = Field(default_factory=list)
-    model_name: str = "GPT_4O_MINI"
+    model_name: str = DEFAULT_MODEL.name
     thread_id: str | None = None
 
 
@@ -22,6 +23,7 @@ class JobAcceptedOut(BaseModel):
     job_id: str
     status: str
     thread_id: str
+    model_name: str
 
 
 class JobStatusOut(BaseModel):
@@ -30,6 +32,7 @@ class JobStatusOut(BaseModel):
     job_id: str
     status: str
     thread_id: str
+    model_name: str
     response: list[str] | None = None
     error: str | None = None
     created_at: str
