@@ -1,9 +1,11 @@
-"""Authentication routes: Basic login and JWT validation."""
+"""Authentication routes: Basic login, JWT refresh, and validation."""
+
+from typing import Any
 
 from fastapi import APIRouter, Depends
-from fastapi.security import HTTPBasicCredentials
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBasicCredentials
 
-from jarvis.api.dependencies import security_basic, verify_jwt_token
+from jarvis.api.dependencies import security_basic, security_bearer, verify_jwt_token
 from jarvis.api.schemas.auth import TokenResponse
 from jarvis.api.services.auth_service import auth_service
 
@@ -21,7 +23,7 @@ def login_for_token(
         credentials: Username and password (access_name / password).
 
     Returns:
-        TokenResponse with access_token and token_type.
+        TokenResponse with access_token, token_type, and expires_in.
 
     Raises:
         HTTPException: 401 if credentials are invalid.
@@ -29,10 +31,34 @@ def login_for_token(
     return auth_service.login(credentials.username, credentials.password)
 
 
-@router.get("/validate-token")
-async def validate_token(user: dict = Depends(verify_jwt_token)) -> dict:
+@router.post("/token/refresh", response_model=TokenResponse)
+def refresh_access_token(
+    credentials: HTTPAuthorizationCredentials = Depends(security_bearer),
+) -> TokenResponse:
     """
-    Verify that the Bearer JWT is valid.
+    Renew a bearer JWT without Basic login.
+
+    Accepts a still-valid or already-expired access token whose signature
+    verifies. Returns a fresh token for the same user. Use this so the app can
+    keep the chat session after long pauses; clearing the token (logout) is
+    how the session ends.
+
+    Args:
+        credentials: Authorization Bearer header (current access token).
+
+    Returns:
+        TokenResponse with a new access_token.
+
+    Raises:
+        HTTPException: 401 if the token is invalid or the user no longer exists.
+    """
+    return auth_service.refresh(credentials.credentials)
+
+
+@router.get("/validate-token")
+async def validate_token(user: dict[str, Any] = Depends(verify_jwt_token)) -> dict:
+    """
+    Verify that the Bearer JWT is valid (signature and expiry).
 
     Args:
         user: JWT payload (dependency).

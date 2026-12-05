@@ -16,6 +16,7 @@ from jarvis.infrastructure.persistence.jobs.repository import (
     ChatJobRecord,
     create_job,
     get_job_for_owner,
+    list_jobs_for_owner,
     update_job,
 )
 from jarvis.infrastructure.push.sender import maybe_send_job_push
@@ -37,6 +38,7 @@ def _job_out(job: ChatJobRecord) -> JobStatusOut:
         job_id=job.id,
         status=job.status,
         thread_id=job.thread_id,
+        model_name=job.model_name,
         response=response,
         error=job.error,
         created_at=job.created_at,
@@ -75,11 +77,16 @@ class JobsService:
         )
         if not (body.message or "").strip() and not body.images:
             raise HTTPException(status_code=400, detail="Message cannot be empty.")
-        job = create_job(owner_real_name=user["real_name"], thread_id=thread_id)
+        model = chat_service._resolve_model(body.model_name)  # noqa: SLF001
+        job = create_job(
+            owner_real_name=user["real_name"],
+            thread_id=thread_id,
+            model_name=model.name,
+        )
         ask_input = AskInput(
             message=body.message,
             images=body.images,
-            model_name=body.model_name,
+            model_name=model.name,
             thread_id=thread_id,
         )
         asyncio.create_task(
@@ -87,7 +94,10 @@ class JobsService:
             name=f"jarvis-chat-job-{job.id}",
         )
         return JobAcceptedOut(
-            job_id=job.id, status="running", thread_id=thread_id
+            job_id=job.id,
+            status="running",
+            thread_id=thread_id,
+            model_name=model.name,
         )
 
     def get_status(self, job_id: str, user: dict[str, Any]) -> JobStatusOut:
@@ -109,6 +119,46 @@ class JobsService:
             raise HTTPException(status_code=404, detail="Job not found.")
         return _job_out(job)
 
+    def list_jobs(
+        self,
+        user: dict[str, Any],
+        *,
+        thread_id: str | None = None,
+        status: str | None = None,
+        limit: int = 20,
+    ) -> list[JobStatusOut]:
+        """
+        List the caller's jobs for resume / recovery without a stored job id.
+
+        Args:
+            user: JWT claims.
+            thread_id: Optional thread filter (access-checked like history).
+            status: Optional ``running`` / ``done`` / ``failed`` filter.
+            limit: Max rows (1..100).
+
+        Returns:
+            Newest-first job statuses.
+
+        Raises:
+            HTTPException: 400 on invalid status.
+            ForbiddenError: If ``thread_id`` is not allowed for the user.
+        """
+        resolved_thread: str | None = None
+        if thread_id is not None:
+            resolved_thread = chat_service._resolve_thread_id(  # noqa: SLF001
+                thread_id, user, action="read"
+            )
+        try:
+            jobs = list_jobs_for_owner(
+                user["real_name"],
+                thread_id=resolved_thread,
+                status=status,
+                limit=limit,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return [_job_out(job) for job in jobs]
+
     async def _run_job(
         self,
         job_id: str,
@@ -127,6 +177,8 @@ class JobsService:
                 job_id=job_id,
                 title="Jarvis",
                 body="Your reply is ready.",
+                thread_id=ask_input.thread_id,
+                model_name=ask_input.model_name,
             )
         except Exception as exc:
             logger.exception("Async chat job %s failed", job_id)

@@ -24,8 +24,10 @@ def test_app_has_documented_routes():
     paths = {route.path for route in app.routes if hasattr(route, "path")}
     expected = {
         "/token",
+        "/token/refresh",
         "/ask",
         "/ask-async",
+        "/jobs",
         "/jobs/{job_id}",
         "/tasks",
         "/tasks/{task_id}",
@@ -62,6 +64,22 @@ def test_validate_token_with_bearer():
     body = response.json()
     assert body["status"] == "ok"
     assert body["user"]["admin"] is True
+
+
+def test_token_refresh_requires_auth():
+    client = TestClient(app)
+    response = client.post("/token/refresh")
+    assert response.status_code in (401, 403)
+
+
+def test_token_refresh_rejects_invalid_bearer():
+    client = TestClient(app)
+    response = client.post(
+        "/token/refresh",
+        headers={"Authorization": "Bearer not-a-real-jwt"},
+    )
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Invalid token"
 
 
 def test_individual_cache_status_route_name_is_unique():

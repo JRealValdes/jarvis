@@ -164,6 +164,8 @@ async def maybe_send_job_push(
     job_id: str,
     title: str,
     body: str,
+    thread_id: str | None = None,
+    model_name: str | None = None,
 ) -> bool:
     """
     Notify the user that an async chat job completed.
@@ -173,16 +175,23 @@ async def maybe_send_job_push(
         job_id: Completed job id.
         title: Notification title.
         body: Notification body.
+        thread_id: Conversation thread for client deep-link / resume.
+        model_name: ModelEnum member for history reconcile.
 
     Returns:
         True when at least one push was accepted by FCM.
     """
+    data: dict[str, str] = {
+        "type": "chat_job",
+        "job_id": job_id,
+    }
+    if thread_id:
+        data["thread_id"] = thread_id
+    if model_name:
+        data["model_name"] = model_name
     return send_push_to_user(
         owner_real_name=owner_real_name,
         title=title,
         body=body,
-        data={
-            "type": "chat_job",
-            "job_id": job_id,
-        },
+        data=data,
     )

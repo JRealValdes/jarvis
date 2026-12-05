@@ -24,6 +24,19 @@ def get_jwt_secret_key() -> str:
     return read_jwt_secret_key()
 
 
+def token_expires_in_seconds() -> int | None:
+    """
+    Lifetime advertised to clients for newly issued tokens.
+
+    Returns:
+        Seconds until expiry, or ``None`` when tokens have no ``exp`` claim
+        (``JWT_EXP_DELTA_SECONDS`` is ``0`` or negative).
+    """
+    if JWT_EXP_DELTA_SECONDS <= 0:
+        return None
+    return JWT_EXP_DELTA_SECONDS
+
+
 def build_token_payload(
     *,
     sub: str,
@@ -33,7 +46,11 @@ def build_token_payload(
     admin: bool | None = None,
 ) -> dict:
     """
-    Build a JWT payload with standard expiration.
+    Build a JWT payload.
+
+    When ``JWT_EXP_DELTA_SECONDS`` is ``0`` or negative, omits ``exp`` so the
+    token does not expire server-side until the secret rotates or the client
+    discards it.
 
     Args:
         sub: Subject (access_name or username).
@@ -43,12 +60,12 @@ def build_token_payload(
         admin: Administrator privileges.
 
     Returns:
-        Dict ready for ``jwt.encode`` (includes UTC ``exp``).
+        Dict ready for ``jwt.encode``.
     """
-    payload: dict = {
-        "sub": sub,
-        "exp": datetime.now(timezone.utc) + timedelta(seconds=JWT_EXP_DELTA_SECONDS),
-    }
+    payload: dict = {"sub": sub}
+    expires_in = token_expires_in_seconds()
+    if expires_in is not None:
+        payload["exp"] = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
     if real_name is not None:
         payload["real_name"] = real_name
     if jarvis_name is not None:
@@ -68,7 +85,7 @@ def build_token_payload_from_user(user: dict) -> dict:
         user: Dict returned by ``get_user_by_field``.
 
     Returns:
-        Claims with sub, real_name, jarvis_name, is_female, admin, and exp.
+        Claims with sub, real_name, jarvis_name, is_female, admin, and optional exp.
     """
     return build_token_payload(
         sub=user["access_name"],
@@ -84,7 +101,7 @@ def encode_jwt(payload: dict) -> str:
     Sign a JWT payload.
 
     Args:
-        payload: Claims (must include ``exp``).
+        payload: Claims (may include ``exp``).
 
     Returns:
         JWT token string.
@@ -92,9 +109,34 @@ def encode_jwt(payload: dict) -> str:
     return jwt.encode(payload, get_jwt_secret_key(), algorithm=JWT_ALGORITHM)
 
 
+def decode_jwt_for_refresh(token: str) -> dict:
+    """
+    Decode a Bearer JWT for refresh, ignoring expiration.
+
+    Signature and algorithm are still verified so only tokens this server
+    issued can be renewed. Expired access tokens are accepted so the client
+    can silently renew after a long pause without Basic login again.
+
+    Args:
+        token: Raw JWT string (no ``Bearer`` prefix).
+
+    Returns:
+        Decoded claims (``exp`` may be in the past).
+
+    Raises:
+        jwt.InvalidTokenError: If the token is malformed or the signature fails.
+    """
+    return jwt.decode(
+        token,
+        get_jwt_secret_key(),
+        algorithms=[JWT_ALGORITHM],
+        options={"verify_exp": False},
+    )
+
+
 def create_jwt_token(username: str) -> str:
     """
-    Generate a minimal JWT (sub + exp only) for internal use.
+    Generate a minimal JWT (sub + optional exp) for internal use.
 
     Args:
         username: Identifier (sub).

@@ -46,3 +46,7 @@ class ThreadIdPayload(BaseModel):
         default=None,
         description="Thread to reset; only admins may target another user.",
     )
+    model_name: str = Field(
+        default=DEFAULT_MODEL.name,
+        description="ModelEnum member whose checkpoint/session to reset.",
+    )
